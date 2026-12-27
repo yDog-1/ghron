@@ -4,10 +4,28 @@ ghron runs a command for each issue or pull request returned by a GitHub search.
 
 ## Requirements
 
-- Go 1.25 or later to build from source.
+- Nix with flakes enabled, or Go 1.25 or later to build without Nix.
 - A nonempty `GH_TOKEN` with access to the resources in your searches. Use the least privilege your searches require. Private resources require appropriate access.
 
 ## Install
+
+### With Nix
+
+Run ghron without installing it:
+
+```sh
+nix run github:yDog-1/ghron -- --help
+```
+
+To install ghron in your Nix profile instead:
+
+```sh
+nix profile add github:yDog-1/ghron
+```
+
+The flake provides `packages.<system>.ghron` as the default package on x86-64 and AArch64 Linux and macOS.
+
+### Without Nix
 
 Build from this repository. No published release is required.
 
@@ -21,12 +39,21 @@ Move the binary to a directory on your `PATH`, or run it from the repository as 
 
 ## Configure
 
-Copy `config.example.toml` to `ghron/config.toml` under `XDG_CONFIG_HOME`. If `XDG_CONFIG_HOME` is unset, the default is `~/.config/ghron/config.toml`.
+Create the configuration directory. If `XDG_CONFIG_HOME` is unset, ghron reads `~/.config/ghron/config.toml` by default.
 
 ```sh
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ghron"
-cp config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/ghron/config.toml"
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/ghron"
+mkdir -p "$config_dir"
 ```
+
+To start with the example from the Nix package:
+
+```sh
+package=$(nix build --no-link --print-out-paths github:yDog-1/ghron) &&
+  cp -i "$package/share/ghron/config.example.toml" "$config_dir/config.toml"
+```
+
+If you cloned the repository, run `cp -i config.example.toml "$config_dir/config.toml"` from the checkout instead.
 
 The configuration accepts these keys:
 
@@ -43,7 +70,7 @@ interval = "15m"
 
 [[jobs]]
 query = "is:issue is:open assignee:@me"
-command = ["/usr/bin/printf", "#%s %s\n%s\n", "{{.Number}}", "{{.Title}}", "{{.HTMLURL}}"]
+command = ["printf", "#%s %s\n%s\n", "{{.Number}}", "{{.Title}}", "{{.HTMLURL}}"]
 ```
 
 Each argument is a Go [`text/template`](https://pkg.go.dev/text/template) evaluated against a [`github.Issue`](https://pkg.go.dev/github.com/google/go-github/v84/github#Issue), for both issues and pull requests. For example, `{{.Number}}`, `{{.Title}}`, `{{.HTMLURL}}`, and `{{.User.Login}}` refer to fields of that result. Use a fixed executable. Arguments are passed separately, not interpreted as shell syntax. Treat search results as untrusted input, especially if a hook passes them to another program.
@@ -64,9 +91,11 @@ Set `GH_TOKEN` in your environment before running ghron. The token is required f
 
 ```sh
 export GH_TOKEN='your-token'
-./ghron --once --dry-run
-./ghron --config /etc/ghron/config.toml
+ghron --once --dry-run
+ghron --config /etc/ghron/config.toml
 ```
+
+If you did not install ghron, replace `ghron` with `nix run github:yDog-1/ghron --` or run the binary you built as `./ghron`.
 
 Avoid putting a real token in shell history. Use your secret manager or another secure method to set `GH_TOKEN` in practice.
 
