@@ -13,9 +13,16 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
     in {
       checks = forAllSystems (system:
-        let pkgs = nixpkgs.legacyPackages.${system};
-        in {
-          pre-commit = (import "${git-hooks}/nix" { inherit nixpkgs system; isFlakes = true; }).run {
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          modules = (pkgs.buildGoModule {
+            pname = "ghron";
+            version = "dev";
+            src = ./.;
+            proxyVendor = true;
+            vendorHash = "sha256-3XYsTMeuvx2Q4lzaTm5oxFBSPt0TCU/xBrPqP9McRPk=";
+          }).goModules;
+          hooks = (import "${git-hooks}/nix" { inherit nixpkgs system; isFlakes = true; }).run {
             src = ./.;
             hooks = {
               gofmt-check = {
@@ -46,6 +53,11 @@
               };
             };
           };
+        in {
+          pre-commit = hooks.overrideAttrs {
+            GOPROXY = "file://${modules}";
+            GOTOOLCHAIN = "local";
+          } // { inherit (hooks) shellHook; };
         });
       devShells = forAllSystems (system:
         let pkgs = nixpkgs.legacyPackages.${system};

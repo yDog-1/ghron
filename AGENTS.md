@@ -13,6 +13,7 @@ Build with `go build -o ghron .`. With `GH_TOKEN` set, preview one polling cycle
 - Fast tests: `go test ./...`.
 - Race tests: `go test -race ./...`.
 - Evaluate flake outputs on all four supported systems: `nix flake check --all-systems --no-build`. New files must be visible to Git's flake source first. This evaluates outputs; it does not run their checks.
+- Run the pre-commit checks in the Nix sandbox: `nix flake check`. After changing Go module dependencies, update `vendorHash` in `flake.nix` if the pinned module cache hash changes.
 
 Pre-commit checks formatting, runs `go vet ./...`, and runs `go test ./...` once without passing filenames. Race tests run separately.
 
