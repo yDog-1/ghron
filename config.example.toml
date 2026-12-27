@@ -4,7 +4,7 @@ interval = "15m"
 # Print the number, title, and URL of each matching issue.
 [[jobs]]
 query = "is:issue is:open assignee:@me"
-command = ["/usr/bin/printf", "#%s %s\n%s\n", "{{.Number}}", "{{.Title}}", "{{.HTMLURL}}"]
+command = ["printf", "#%s %s\n%s\n", "{{.Number}}", "{{.Title}}", "{{.HTMLURL}}"]
 
 # To run a hook instead, replace command above with, for example:
 # command = ["/opt/ghron/bin/issue-hook", "{{.Number}}", "{{.HTMLURL}}"]
