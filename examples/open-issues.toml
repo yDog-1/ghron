@@ -1,0 +1,13 @@
+# Print each open issue snapshot. Replace cat with a hook to consume its JSON.
+interval = "15m"
+
+[[jobs]]
+command = ["cat"]
+
+[jobs.graphql]
+query_file = "open-issues.graphql"
+connection = "repository.issues"
+
+[jobs.graphql.variables]
+owner = "yDog-1"
+name = "ghron"
