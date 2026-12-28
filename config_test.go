@@ -60,6 +60,47 @@ func TestLoadConfigRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestGraphQLConfigValidatesJobSource(t *testing.T) {
+	const query = `query ($cursor: String) { items(after: $cursor) { ...Page } }
+fragment Page on Connection { nodes { id } pageInfo { hasNextPage endCursor } }`
+	for _, tc := range []struct {
+		name, document, jobField, graphQLField string
+		wantError                              string
+	}{
+		{name: "query and fragment", document: query},
+		{name: "mutation", document: `# query ($cursor: String)
+mutation { change { id } }`, wantError: "exactly one query operation"},
+		{name: "subscription", document: `subscription { changes { id } }`, wantError: "exactly one query operation"},
+		{name: "multiple operations", document: query + ` mutation { change { id } }`, wantError: "exactly one query operation"},
+		{name: "missing cursor declaration", document: `query { items { nodes { id } } }`, wantError: "declare $cursor"},
+		{name: "required cursor", document: strings.Replace(query, "$cursor: String", "$cursor: String!", 1), wantError: "nullable String"},
+		{name: "invalid document", document: `query {`, wantError: "parse query_file"},
+		{name: "missing query file", wantError: "read query_file"},
+		{name: "both sources", document: query, jobField: "query = ''", wantError: "exactly one of query or graphql"},
+		{name: "unknown setting", document: query, graphQLField: "unexpected = true", wantError: "unknown config key"},
+		{name: "reserved cursor", document: query, graphQLField: "variables = { cursor = 'first' }", wantError: "reserved for pagination"},
+		{name: "nested TOML date", document: query, graphQLField: "variables = { value = [{ date = 2026-01-01 }] }", wantError: "JSON-compatible values"},
+		{name: "non-finite float", document: query, graphQLField: "variables = { value = inf }", wantError: "invalid JSON"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeCLIConfig(t, "1m", "[[jobs]]\ncommand = ['echo', '{{']\n"+tc.jobField+"\n[jobs.graphql]\nquery_file = 'query.graphql'\nconnection = 'items'\n"+tc.graphQLField+"\n")
+			if tc.document != "" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(path), "query.graphql"), []byte(tc.document), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := loadConfig(path)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("got %v, want error containing %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestExampleConfig(t *testing.T) {
 	if _, err := loadConfig("config.example.toml"); err != nil {
 		t.Fatal(err)
