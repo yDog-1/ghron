@@ -1,0 +1,54 @@
+query OpenPullRequests($owner: String!, $name: String!, $base: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 20, after: $cursor, states: OPEN, baseRefName: $base) {
+      nodes {
+        number
+        title
+        url
+        baseRefName
+        headRefOid
+        reviewDecision
+        commits(last: 1) {
+          nodes {
+            commit {
+              oid
+              statusCheckRollup {
+                state
+                contexts(first: 20) {
+                  nodes {
+                    __typename
+                    ... on CheckRun { name status conclusion }
+                    ... on StatusContext { context state }
+                  }
+                  pageInfo { hasNextPage endCursor }
+                }
+              }
+            }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+        reviewThreads(first: 20) {
+          nodes {
+            id
+            isResolved
+            comments(first: 20) {
+              nodes {
+                id
+                body
+                createdAt
+                lastEditedAt
+                isMinimized
+                state
+                author { __typename login }
+                replyTo { id }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}

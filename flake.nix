@@ -1,5 +1,5 @@
 {
-  description = "Run commands for GitHub issue and pull request search results";
+  description = "Run commands for GitHub search and GraphQL results";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
@@ -20,12 +20,12 @@
             version = "dev";
             src = ./.;
             proxyVendor = true;
-            vendorHash = "sha256-3XYsTMeuvx2Q4lzaTm5oxFBSPt0TCU/xBrPqP9McRPk=";
+            vendorHash = "sha256-oxx/pk/yUAc1B5cSyyYRbWKhj3Eun/xHpdUyUk730cI=";
             postInstall = ''
               install -Dm644 config.example.toml "$out/share/ghron/config.example.toml"
             '';
             meta = {
-              description = "Run commands for GitHub issue and pull request search results";
+              description = "Run commands for GitHub search and GraphQL results";
               homepage = "https://github.com/yDog-1/ghron";
               license = pkgs.lib.licenses.mit;
               mainProgram = "ghron";

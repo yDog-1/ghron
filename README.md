@@ -1,11 +1,11 @@
 # ghron
 
-ghron runs a command for each issue or pull request returned by a GitHub search. It repeats the search at a configured interval. A result that still matches can run the command again in a later cycle.
+ghron runs a command for each result returned by a GitHub search or GraphQL query. It repeats jobs at a configured interval. A result that still matches can run the command again in a later cycle.
 
 ## Requirements
 
 - Nix with flakes enabled, or Go 1.25 or later to build without Nix.
-- A nonempty `GH_TOKEN` with access to the resources in your searches. Use the least privilege your searches require. Private resources require appropriate access.
+- A nonempty `GH_TOKEN` with access to the resources in your jobs. Use the least privilege your jobs require. Private resources require appropriate access.
 
 ## Install
 
@@ -60,10 +60,14 @@ The configuration accepts these keys:
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `interval` | string | Positive duration accepted by [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration), such as `15m` or `1h`. |
-| `jobs[].query` | string | Nonblank GitHub issue or pull request search query. ghron sends it unchanged. |
-| `jobs[].command` | array of strings | A fixed executable name or path, followed by zero or more argument templates. |
+| `jobs[].query` | string | Nonblank GitHub issue or pull request search query. ghron sends it unchanged. Use this or `jobs[].graphql`, not both. |
+| `jobs[].command` | array of strings | A fixed executable name or path followed by arguments. Search jobs use argument templates. GraphQL jobs use literal arguments. |
+| `jobs[].graphql.query_file` | string | Path to a GraphQL document, absolute or relative to the configuration file's directory. |
+| `jobs[].graphql.connection` | string | Dot-separated response path to the connection to paginate. |
+| `jobs[].graphql.cursor_variable` | string | Name of the cursor variable. Defaults to `cursor`. |
+| `jobs[].graphql.variables` | TOML table | Variables passed to the query as JSON values. TOML date and time values are not supported. |
 
-Include at least one `[[jobs]]` entry. ghron validates the configuration and parses argument templates at startup.
+Include at least one `[[jobs]]` entry. ghron validates the configuration and parses search argument templates at startup.
 
 ```toml
 interval = "15m"
@@ -73,7 +77,7 @@ query = "is:issue is:open assignee:@me"
 command = ["printf", "#%s %s\n%s\n", "{{.Number}}", "{{.Title}}", "{{.HTMLURL}}"]
 ```
 
-Each argument is a Go [`text/template`](https://pkg.go.dev/text/template) evaluated against a [`github.Issue`](https://pkg.go.dev/github.com/google/go-github/v84/github#Issue), for both issues and pull requests. For example, `{{.Number}}`, `{{.Title}}`, `{{.HTMLURL}}`, and `{{.User.Login}}` refer to fields of that result. Use a fixed executable. Arguments are passed separately, not interpreted as shell syntax. Treat search results as untrusted input, especially if a hook passes them to another program.
+For a search job, each argument is a Go [`text/template`](https://pkg.go.dev/text/template) evaluated against a [`github.Issue`](https://pkg.go.dev/github.com/google/go-github/v84/github#Issue), for both issues and pull requests. For example, `{{.Number}}`, `{{.Title}}`, `{{.HTMLURL}}`, and `{{.User.Login}}` refer to fields of that result. Use a fixed executable. Arguments are passed separately, not interpreted as shell syntax. Treat search results as untrusted input, especially if a hook passes them to another program.
 
 To use a hook, install an executable script and give its absolute path. For example:
 
@@ -84,6 +88,35 @@ command = ["/opt/ghron/bin/review-hook", "{{.Number}}", "{{.HTMLURL}}"]
 ```
 
 Replace `OWNER/REPO` and the hook path with your own values. Make hooks safe to run more than once for the same result. The example configuration prints matches instead of changing them.
+
+### GraphQL jobs
+
+A GraphQL job passes each node from one connection to the hook as JSON on standard input. Its command arguments are literal strings, not templates or shell syntax. The hook runs once per node. ghron strips `GH_TOKEN` from the hook environment, as it does for search jobs.
+
+Copy [examples/open-prs.graphql](examples/open-prs.graphql) from the checkout into an `examples` directory next to your configuration file. Add this job to that configuration and replace the hook path:
+
+```toml
+[[jobs]]
+command = ["/path/to/hook", "literal args"]
+
+[jobs.graphql]
+query_file = "examples/open-prs.graphql"
+connection = "repository.pullRequests"
+# cursor_variable = "cursor" # This is the default.
+
+[jobs.graphql.variables]
+owner = "yDog-1"
+name = "nix-config"
+base = "main"
+```
+
+The example selects open pull requests against `main`, the repository's default branch. It includes the head SHA, CI status, review threads, comments, and reply IDs.
+
+The document must contain exactly one query operation. It can contain fragments. Declare the cursor variable as nullable `String` without a default and use it as the `after` argument of the selected connection. Do not supply that variable in `variables`. ghron reserves it, sends null for the first page, and advances it for subsequent pages. If the query uses aliases, use the response keys, including aliases, in `connection`.
+
+The selected connection must return `nodes` and `pageInfo { hasNextPage endCursor }`. ghron fetches every page of that connection before running any hooks. An error fails the job without delivering partial results.
+
+Only the selected connection is paginated. Nested connections in the example have their own `pageInfo`, but ghron does not fetch their later pages. Inspect that data before acting on it. The latest commit connection uses `last: 1`; it does not provide the full commit history.
 
 ## Run
 
@@ -99,7 +132,7 @@ If you did not install ghron, replace `ghron` with `nix run github:yDog-1/ghron 
 
 Avoid putting a real token in shell history. Use your secret manager or another secure method to set `GH_TOKEN` in practice.
 
-`--dry-run` performs the searches but does not execute commands. It displays each command as a bracketed list of individually delimited, Go-quoted arguments. The output is a preview, not a shell command to copy and execute. `--once` runs one cycle instead of polling and exits nonzero if a search, template expansion, or command fails. Use `--help` for the full flag list and `--version` for the version.
+`--dry-run` performs the searches and GraphQL queries but does not execute commands. It displays each command as a bracketed list of individually delimited, Go-quoted arguments. For GraphQL jobs it prints the literal argv, not the JSON that would be sent on standard input. The output is a preview, not a shell command to copy and execute. `--once` runs one cycle instead of polling and exits nonzero if a job or command fails. Use `--help` for the full flag list and `--version` for the version.
 
 ## Run with systemd
 
@@ -109,7 +142,7 @@ Create a service unit and replace the paths and user with values for your system
 
 ```ini
 [Unit]
-Description=ghron GitHub search jobs
+Description=ghron GitHub jobs
 After=network-online.target
 Wants=network-online.target
 
@@ -135,16 +168,16 @@ sudo journalctl -u ghron.service -f
 ## Operation and limits
 
 - ghron runs the first cycle immediately and stays in the foreground by default. Jobs and commands run one at a time. The interval starts after the cycle finishes.
-- A search warning is not a job failure. A GitHub API error fails that job for the current cycle, but the remaining jobs continue. If a later page fails, commands still run for results from pages already retrieved.
+- A search warning is not a job failure. A GitHub API error fails that job for the current cycle, but the remaining jobs continue. If a later search page fails, commands still run for search results from pages already retrieved.
 - [GitHub search](https://docs.github.com/en/rest/search/search) returns at most 1,000 results per query and can report incomplete results. Narrow the query when complete coverage matters.
 - When GitHub reports a rate limit, ghron waits for the cooldown before the next request.
 - `SIGINT` and `SIGTERM` stop ghron and cancel the active direct child process. ghron does not manage descendants of that child. Design hooks accordingly.
 
 ## State and security
 
-ghron does not keep a history or skip results it has seen before. Build idempotency or duplicate prevention into hooks. If a hook marks an issue as processed, adjust the query to exclude it.
+ghron does not keep a history, deduplicate results, or automate changes on GitHub. Build idempotency or duplicate prevention into hooks. Hooks that make changes should reread the current GitHub state before acting, because query results can become stale. If a hook marks an issue as processed, adjust the search query to exclude it.
 
-Use only configurations and executables you trust. Commands run with the same privileges as ghron and inherit its environment except for `GH_TOKEN`. Do not pass issue titles, bodies, or other untrusted values as code to a shell or interpreter. Use a fixed executable and use `--` to end option parsing where the executable supports it. Dry-run output and command logs can contain private search data.
+Use only configurations and executables you trust. Commands run with the same privileges as ghron and inherit its environment except for `GH_TOKEN`. Do not pass issue titles, bodies, or other untrusted values as code to a shell or interpreter. Use a fixed executable and use `--` to end option parsing where the executable supports it. Dry-run output and command logs can contain private data.
 
 ## License
 

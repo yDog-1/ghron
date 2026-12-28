@@ -20,6 +20,12 @@ type job struct {
 	query      string
 	executable string
 	arguments  []*template.Template
+	graphql    *graphQLJob
+}
+
+type graphQLJob struct {
+	source    graphQLSource
+	arguments []string
 }
 
 func defaultConfigPath() (string, error) {
@@ -38,16 +44,20 @@ func loadConfig(path string) (config, error) {
 	var raw struct {
 		Interval string `toml:"interval"`
 		Jobs     []struct {
-			Query   string   `toml:"query"`
-			Command []string `toml:"command"`
+			Query   *string        `toml:"query"`
+			Command []string       `toml:"command"`
+			GraphQL *graphQLConfig `toml:"graphql"`
 		} `toml:"jobs"`
 	}
 	metadata, err := toml.DecodeFile(path, &raw)
 	if err != nil {
 		return config{}, fmt.Errorf("load config %q: %w", path, err)
 	}
-	if keys := metadata.Undecoded(); len(keys) > 0 {
-		return config{}, fmt.Errorf("unknown config key %q", keys[0].String())
+	for _, key := range metadata.Undecoded() {
+		// TOML leaves nested keys of map[string]any values unmarked.
+		if len(key) < 3 || key[0] != "jobs" || key[1] != "graphql" || key[2] != "variables" {
+			return config{}, fmt.Errorf("unknown config key %q", key.String())
+		}
 	}
 	interval, err := time.ParseDuration(raw.Interval)
 	if err != nil {
@@ -61,7 +71,10 @@ func loadConfig(path string) (config, error) {
 	}
 	cfg := config{interval: interval, jobs: make([]job, 0, len(raw.Jobs))}
 	for i, r := range raw.Jobs {
-		if strings.TrimSpace(r.Query) == "" {
+		if (r.Query == nil) == (r.GraphQL == nil) {
+			return config{}, fmt.Errorf("job %d: set exactly one of query or graphql", i+1)
+		}
+		if r.Query != nil && strings.TrimSpace(*r.Query) == "" {
 			return config{}, fmt.Errorf("job %d: query must not be blank", i+1)
 		}
 		if len(r.Command) == 0 {
@@ -71,16 +84,28 @@ func loadConfig(path string) (config, error) {
 		if strings.TrimSpace(executable) == "" || strings.ContainsRune(executable, 0) || strings.Contains(executable, "{{") || strings.Contains(executable, "}}") {
 			return config{}, fmt.Errorf("job %d: executable must be nonblank and contain no template delimiters or NUL", i+1)
 		}
-		j := job{query: r.Query, executable: executable, arguments: make([]*template.Template, 0, len(r.Command)-1)}
-		for n, arg := range r.Command[1:] {
+		j := job{executable: executable}
+		args := r.Command[1:]
+		for n, arg := range args {
 			if strings.ContainsRune(arg, 0) {
 				return config{}, fmt.Errorf("job %d argument %d: contains NUL", i+1, n+1)
 			}
-			tmpl, err := template.New(fmt.Sprintf("job %d argument %d", i+1, n+1)).Parse(arg)
+		}
+		if r.GraphQL != nil {
+			source, err := r.GraphQL.load(filepath.Dir(path))
 			if err != nil {
-				return config{}, fmt.Errorf("job %d argument %d: invalid template: %w", i+1, n+1, err)
+				return config{}, fmt.Errorf("job %d: graphql: %w", i+1, err)
 			}
-			j.arguments = append(j.arguments, tmpl)
+			j.graphql = &graphQLJob{source: source, arguments: args}
+		} else {
+			j.query = *r.Query
+			for n, arg := range args {
+				tmpl, err := template.New(fmt.Sprintf("job %d argument %d", i+1, n+1)).Parse(arg)
+				if err != nil {
+					return config{}, fmt.Errorf("job %d argument %d: invalid template: %w", i+1, n+1, err)
+				}
+				j.arguments = append(j.arguments, tmpl)
+			}
 		}
 		cfg.jobs = append(cfg.jobs, j)
 	}
