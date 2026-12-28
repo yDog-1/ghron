@@ -1,0 +1,42 @@
+query OpenIssues($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 20, after: $cursor, states: OPEN) {
+      nodes {
+        ...IssueReference
+        parent { ...IssueReference }
+        ...IssueDependencies
+        subIssues(first: 10) {
+          totalCount
+          nodes {
+            ...IssueReference
+            ...IssueDependencies
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+
+fragment IssueReference on Issue {
+  id
+  number
+  repository { id nameWithOwner }
+  url
+  state
+  stateReason
+}
+
+fragment IssueDependencies on Issue {
+  blockedBy(first: 10) {
+    totalCount
+    nodes { ...IssueReference }
+    pageInfo { hasNextPage endCursor }
+  }
+  blocking(first: 10) {
+    totalCount
+    nodes { ...IssueReference }
+    pageInfo { hasNextPage endCursor }
+  }
+}

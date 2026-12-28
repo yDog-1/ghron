@@ -116,7 +116,31 @@ The document must contain exactly one query operation. It can contain fragments.
 
 The selected connection must return `nodes` and `pageInfo { hasNextPage endCursor }`. ghron fetches every page of that connection before running any hooks. An error fails the job without delivering partial results.
 
-Only the selected connection is paginated. Nested connections in the example have their own `pageInfo`, but ghron does not fetch their later pages. Inspect that data before acting on it. The latest commit connection uses `last: 1`; it does not provide the full commit history.
+Only the selected connection is paginated. Nested connections in the pull request example have their own `pageInfo`, but ghron does not fetch their later pages. Inspect that data before acting on it. The latest commit connection uses `last: 1`; it does not provide the full commit history.
+
+#### Open issues, sub-issues, and dependencies
+
+From a checkout, run the read-only example with `GH_TOKEN` set:
+
+```sh
+ghron --config examples/open-issues.toml --once
+```
+
+[The config](examples/open-issues.toml) uses [open-issues.graphql](examples/open-issues.graphql) next to it. Keep the files together if you copy them. Set `owner` and `name` to the repository to scan and replace `command = ["cat"]` with your hook to consume the JSON. `cat` just prints the input; multiple invocations need not produce newline-delimited output.
+
+The hook receives one raw JSON object on standard input per open issue in `repository.issues`, including open issues that are themselves sub-issues. There is no enclosing array or GraphQL response envelope. The keys follow GitHub's [Issue schema](https://docs.github.com/en/graphql/reference/issues):
+
+| Object | Fields |
+| --- | --- |
+| Issue reference | `id` (issue node ID), `number` (repository-local), `repository: {id, nameWithOwner}`, `url`, `state`, `stateReason` (nullable). Use the issue `id` or the pair `(repository.id, number)` to identify an issue across repositories. |
+| Candidate | Issue reference plus `parent` (issue reference or `null`), `subIssues`, `blockedBy`, and `blocking`. |
+| `subIssues.nodes[]` | Issue reference plus `blockedBy` and `blocking`. Only direct children are embedded; this is not a recursive tree. |
+| `blockedBy.nodes[]` and `blocking.nodes[]` | Issue references, including for issues in other repositories. `blockedBy` lists prerequisites; `blocking` lists issues that depend on this issue. Neither list is filtered to open issues. |
+| Each nested connection | `{totalCount, nodes, pageInfo: {hasNextPage, endCursor}}`; `endCursor` is a string or `null`. |
+
+A prerequisite with `state: "OPEN"` is open. A prerequisite with `state: "CLOSED"` and `stateReason: "COMPLETED"` is completed. `CLOSED` with `NOT_PLANNED` or `DUPLICATE` is closed without completion; a missing, null, or unrecognized reason on a closed issue is not evidence of completion.
+
+The root candidate connection is fully paginated before any hook runs. Each nested connection only contains its first page of up to 10 entries. An empty `blockedBy.nodes` means no prerequisites **reported by the API** only when `totalCount` is `0`, `pageInfo.hasNextPage` is explicitly `false`, and paging metadata is present. Treat a missing or null connection, node list, node, or required identity/state field as incomplete, not empty. Likewise, do not treat a connection as complete if its paging metadata is missing, `hasNextPage` is `true`, or `totalCount` does not match the number of returned nodes. GraphQL errors fail the job; the snapshot cannot establish that there are no relationships hidden by the token's access. ghron does not make readiness decisions or fetch more nested pages; the hook decides how to handle incomplete data and whether to verify current state before acting.
 
 ## Run
 
