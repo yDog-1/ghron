@@ -5,10 +5,66 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"strings"
 )
+
+type githubGraphQLSource struct {
+	client *searcher
+	config graphQLSource
+}
+
+func (s githubGraphQLSource) Receive(ctx context.Context, _ func(string)) ([]Delivery, error) {
+	nodes, err := s.client.graphQLNodes(ctx, s.config)
+	if err != nil {
+		return nil, fmt.Errorf("graphql: %w", err)
+	}
+	deliveries := make([]Delivery, 0, len(nodes))
+	for i, node := range nodes {
+		deliveries = append(deliveries, Delivery{
+			Event: graphQLEvent(node), Label: fmt.Sprintf("node %d", i+1),
+		})
+	}
+	return deliveries, nil
+}
+
+func graphQLEvent(node json.RawMessage) Event {
+	event := Event{Source: "github.graphql", Type: "node", Payload: node}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(node, &fields) // graphQLNodes has already checked the node is an object.
+	if kind := jsonString(fields["__typename"]); kind != "" {
+		event.Type = kind
+	}
+	if id := jsonString(fields["id"]); id != "" {
+		event.ID = &id
+	}
+	var repo map[string]json.RawMessage
+	if json.Unmarshal(fields["repository"], &repo) == nil {
+		for field, key := range map[string]string{"id": "repository_id", "nameWithOwner": "repository_name", "url": "repository_url"} {
+			if value := jsonString(repo[field]); value != "" {
+				if event.Scope == nil {
+					event.Scope = make(map[string]string)
+				}
+				event.Scope[key] = value
+			}
+		}
+	}
+	return event
+}
+
+func jsonString(raw json.RawMessage) string {
+	var value string
+	_ = json.Unmarshal(raw, &value)
+	return value
+}
+
+func graphQLInput(args []string) func(Event) ([]string, io.Reader, error) {
+	return func(event Event) ([]string, io.Reader, error) {
+		return args, bytes.NewReader(event.Payload), nil
+	}
+}
 
 type graphQLSource struct {
 	query          string

@@ -40,6 +40,8 @@ func TestLoadConfigRejectsInvalid(t *testing.T) {
 	cases := map[string]string{
 		"unknown root":        "interval='1s'\nextra=1\n[[jobs]]\nquery='x'\ncommand=['echo']",
 		"unknown job":         "interval='1s'\n[[jobs]]\nquery='x'\ncommand=['echo']\nextra=1",
+		"unknown input":       "interval='1s'\n[[jobs]]\nquery='x'\ncommand=['echo']\ninput='stdin'",
+		"blank input":         "interval='1s'\n[[jobs]]\nquery='x'\ncommand=['echo']\ninput=''",
 		"bad duration":        "interval='no'\n[[jobs]]\nquery='x'\ncommand=['echo']",
 		"zero duration":       "interval='0s'\n[[jobs]]\nquery='x'\ncommand=['echo']",
 		"no jobs":             "interval='1s'",

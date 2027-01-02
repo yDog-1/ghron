@@ -61,7 +61,8 @@ The configuration accepts these keys:
 | --- | --- | --- |
 | `interval` | string | Positive duration accepted by [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration), such as `15m` or `1h`. |
 | `jobs[].query` | string | Nonblank GitHub issue or pull request search query. ghron sends it unchanged. Use this or `jobs[].graphql`, not both. |
-| `jobs[].command` | array of strings | A fixed executable name or path followed by arguments. Search jobs use argument templates. GraphQL jobs use literal arguments. |
+| `jobs[].command` | array of strings | A fixed executable name or path followed by arguments. By default, search jobs use templates and GraphQL jobs use literal arguments. |
+| `jobs[].input` | string | Omit to keep the existing Search argv or GraphQL node stdin behavior. Set to `event-json` to send the common envelope on stdin with literal argv. |
 | `jobs[].graphql.query_file` | string | Path to a GraphQL document, absolute or relative to the configuration file's directory. |
 | `jobs[].graphql.connection` | string | Dot-separated response path to the connection to paginate. |
 | `jobs[].graphql.cursor_variable` | string | Name of the cursor variable. Defaults to `cursor`. |
@@ -142,6 +143,40 @@ A prerequisite with `state: "OPEN"` is open. A prerequisite with `state: "CLOSED
 
 The root candidate connection is fully paginated before any hook runs. Each nested connection only contains its first page of up to 10 entries. An empty `blockedBy.nodes` means no prerequisites **reported by the API** only when `totalCount` is `0`, `pageInfo.hasNextPage` is explicitly `false`, and paging metadata is present. Treat a missing or null connection, node list, node, or required identity/state field as incomplete, not empty. Likewise, do not treat a connection as complete if its paging metadata is missing, `hasNextPage` is `true`, or `totalCount` does not match the number of returned nodes. GraphQL errors fail the job; the snapshot cannot establish that there are no relationships hidden by the token's access. ghron does not make readiness decisions or fetch more nested pages; the hook decides how to handle incomplete data and whether to verify current state before acting.
 
+### Common event JSON (opt-in)
+
+Set `input = "event-json"` on a Search or GraphQL job to send one JSON object to the hook's stdin per result. Arguments are literal strings in this mode, even for Search. Existing configurations keep their original input format.
+
+```toml
+[[jobs]]
+query = "repo:OWNER/REPO is:issue is:open"
+input = "event-json"
+command = ["/opt/ghron/bin/event-hook", "--from-ghron"]
+```
+
+```json
+{
+  "source": "github.search",
+  "type": "Issue",
+  "id": "I_example",
+  "scope": {"repository_url": "https://api.github.com/repos/OWNER/REPO"},
+  "payload": {"node_id": "I_example", "number": 7, "repository_url": "https://api.github.com/repos/OWNER/REPO"}
+}
+```
+
+- `source` identifies the adapter. For `github.search`, `type` is `Issue` or `PullRequest`, and `id` is the result's `node_id` or, if absent, its REST `id` as a decimal string. Search copies `repository_url` into `scope` when provided. It does not treat a repository-local issue number as an ID.
+- For `github.graphql`, `type` is the returned `__typename` or `node` if absent; `id` is the returned string `id`. Include `__typename`, `id`, and `repository { id nameWithOwner url }` in node selections when your hook needs them and the schema supports them. Unaliased repository fields populate `repository_id`, `repository_name`, and `repository_url`, respectively. GraphQL and REST may return different URL forms.
+- Unknown `id` or entirely unknown `scope` is `null`. Absent scope keys are unknown, not wildcards. ghron does not infer identity or scope from query arguments. Hooks are responsible for checking that the source, type, identity, and scope are usable for their application.
+- `payload` is the original Search item or GraphQL node as a JSON value, including fields not modeled by ghron. The envelope encoder may change whitespace and escaping. IDs identify source objects, not delivery attempts: neither an ID nor a zero exit status implies deduplication or durable processing.
+
+### Internal Source contract
+
+`Source.Receive(ctx, warn)` returns a batch of `Delivery` values. A poller fetches one snapshot per call; a future receiver can block for an incoming delivery and return a one-item batch. Both must honor cancellation and arrange their own resource lifetime, configuration, authentication, paging, and upstream error handling. The CLI currently schedules only GitHub polling jobs. No receiving transport is configured by this change.
+
+Warnings are diagnostic only. `nil` error with an empty batch means no results on this call. A non-EOF error is reported as a failure, but any batch returned alongside it is still eligible for dispatch (as with partial Search results). GraphQL returns no batch on a fetch error. Bare `io.EOF` ends the source cleanly; any final batch is dispatched before the source is retired. On context cancellation ghron stops starting hooks or confirmations and cancels the active operation. Cancellation cannot undo side effects already performed by a hook or upstream service.
+
+The runner executes hooks sequentially. For a real hook that exits zero, it may call the delivery's optional `Confirm(ctx)` once. Polling delivers without a confirmation callback. For a receiver, the callback is an adapter-owned upstream acknowledgment, not the hook's receipt or an application-level completion record. A protocol-level intake acknowledgment, if required earlier by a transport, is the adapter's responsibility and must not imply hook receipt. A failed hook, canceled operation, or dry run does not initiate confirmation; a confirmation error (including an unknown upstream outcome) is reported as a failure, not assumed acknowledged. ghron does not retry hooks or confirmations on its own, provide durability, or prevent redelivery.
+
 ## Run
 
 Set `GH_TOKEN` in your environment before running ghron. The token is required for normal runs and dry runs. Help and version do not require a token or make API calls.
@@ -156,7 +191,7 @@ If you did not install ghron, replace `ghron` with `nix run github:yDog-1/ghron 
 
 Avoid putting a real token in shell history. Use your secret manager or another secure method to set `GH_TOKEN` in practice.
 
-`--dry-run` performs the searches and GraphQL queries but does not execute commands. It displays each command as a bracketed list of individually delimited, Go-quoted arguments. For GraphQL jobs it prints the literal argv, not the JSON that would be sent on standard input. The output is a preview, not a shell command to copy and execute. `--once` runs one cycle instead of polling and exits nonzero if a job or command fails. Use `--help` for the full flag list and `--version` for the version.
+`--dry-run` performs the searches and GraphQL queries but does not execute commands. It displays each command as a bracketed list of individually delimited, Go-quoted arguments. For GraphQL and `event-json` jobs it prints the literal argv, not the JSON that would be sent on standard input. The output is a preview, not a shell command to copy and execute. `--once` runs one cycle instead of polling and exits nonzero if a job or command fails. Use `--help` for the full flag list and `--version` for the version.
 
 ## Run with systemd
 
