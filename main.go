@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"strings"
 	"syscall"
 	"time"
 
@@ -82,14 +81,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer, client *gith
 		fmt.Fprintf(errOut, "ghron: %v\n", err)
 		return 1
 	}
-	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
-	if token == "" {
-		fmt.Fprintln(errOut, "ghron: GH_TOKEN is required")
+	jobs, err := githubJobs(client, cfg.jobs)
+	if err != nil {
+		fmt.Fprintf(errOut, "ghron: %v\n", err)
 		return 1
 	}
-	search := searcher{client: client.WithAuthToken(token)}
+	runner := commandRunner{dryRun: *dryRun, out: out, errOut: errOut, env: hookEnvironment(githubTokenEnv)}
 	for ctx.Err() == nil {
-		failed := poll(ctx, &search, cfg.jobs, *dryRun, out, errOut)
+		failed := poll(ctx, jobs, runner)
 		if *once {
 			if failed {
 				return 1

@@ -17,15 +17,12 @@ type config struct {
 }
 
 type job struct {
-	query      string
-	executable string
-	arguments  []*template.Template
-	graphql    *graphQLJob
-}
-
-type graphQLJob struct {
-	source    graphQLSource
-	arguments []string
+	query       string
+	executable  string
+	arguments   []*template.Template
+	graphql     *graphQLSource
+	literalArgs []string
+	eventJSON   bool
 }
 
 func defaultConfigPath() (string, error) {
@@ -46,6 +43,7 @@ func loadConfig(path string) (config, error) {
 		Jobs     []struct {
 			Query   *string        `toml:"query"`
 			Command []string       `toml:"command"`
+			Input   *string        `toml:"input"`
 			GraphQL *graphQLConfig `toml:"graphql"`
 		} `toml:"jobs"`
 	}
@@ -85,6 +83,12 @@ func loadConfig(path string) (config, error) {
 			return config{}, fmt.Errorf("job %d: executable must be nonblank and contain no template delimiters or NUL", i+1)
 		}
 		j := job{executable: executable}
+		if r.Input != nil {
+			if *r.Input != "event-json" {
+				return config{}, fmt.Errorf("job %d: unknown input %q (expected event-json)", i+1, *r.Input)
+			}
+			j.eventJSON = true
+		}
 		args := r.Command[1:]
 		for n, arg := range args {
 			if strings.ContainsRune(arg, 0) {
@@ -96,9 +100,13 @@ func loadConfig(path string) (config, error) {
 			if err != nil {
 				return config{}, fmt.Errorf("job %d: graphql: %w", i+1, err)
 			}
-			j.graphql = &graphQLJob{source: source, arguments: args}
+			j.graphql = &source
 		} else {
 			j.query = *r.Query
+		}
+		if j.eventJSON || j.graphql != nil {
+			j.literalArgs = args
+		} else {
 			for n, arg := range args {
 				tmpl, err := template.New(fmt.Sprintf("job %d argument %d", i+1, n+1)).Parse(arg)
 				if err != nil {
